@@ -14,6 +14,9 @@ apt-get update -qq
 apt-get install -y -qq curl unzip git postgresql golang nodejs npm ca-certificates >/dev/null
 ok "Dependencias prontas: $(go version), node $(node -v)"
 
+if [ -n "${ARTEX_PG_DSN:-}" ]; then
+  ok "Usando banco externo (ARTEX_PG_DSN), pulando PostgreSQL local."
+else
 info "Subindo o PostgreSQL..."
 # Android/proot nao tem shmget: troca memoria compartilhada SysV por mmap.
 for d in /etc/postgresql/*/main; do
@@ -34,6 +37,7 @@ fi
 su postgres -c "psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='artex'\" | grep -q 1 || psql -c \"CREATE USER artex WITH PASSWORD '$PG_PASS'\"" >/dev/null
 su postgres -c "psql -tc \"SELECT 1 FROM pg_database WHERE datname='artex'\" | grep -q 1 || createdb -O artex artex" >/dev/null
 ok "Banco artex pronto."
+fi
 
 if [ ! -f "$DIR/go.mod" ]; then
   info "Baixando a ferramenta completa..."
@@ -54,9 +58,13 @@ grep -rl 'ARTEX' web/src --include='*.tsx' --include='*.ts' 2>/dev/null | while 
   sed -i '/api\.login\|BaaRai\/ARTEX\|AGPL/!s/ARTEX/CYBERNOX/g' "$f"
 done
 
+if [ -n "${ARTEX_PG_DSN:-}" ]; then
+  printf '{"database":{"dsn":"%s"}}' "$ARTEX_PG_DSN" > config.json
+else
 cat > config.json <<JSON
 {"database":{"host":"127.0.0.1","port":5432,"user":"artex","password":"$PG_PASS","dbname":"artex","sslmode":"disable"}}
 JSON
+fi
 chmod 600 config.json
 
 info "Compilando a interface (demora no celular)..."
