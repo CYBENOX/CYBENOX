@@ -129,6 +129,21 @@ try {
         bcdedit.exe /set hypervisorlaunchtype auto | Out-Null
         wsl.exe --update 2>$null | Out-Null
     } catch {}
+
+    # Windows modificado/debloat costuma remover componentes do WSL/Hyper-V.
+    # Se o status mostrar incompatibilidade, repara a imagem do Windows.
+    if ($statusWsl -match 'incompat|not compatible|nao e compativel|não é compatível') {
+        Write-Host '[*] WSL incompativel detectado. Reparando componentes do Windows (demora)...' -ForegroundColor Yellow
+        try { DISM.exe /Online /Cleanup-Image /RestoreHealth } catch {}
+        try { sfc.exe /scannow } catch {}
+        try {
+            dism.exe /online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart | Out-Null
+            dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart | Out-Null
+            dism.exe /online /enable-feature /featurename:HypervisorPlatform /all /norestart | Out-Null
+            wsl.exe --update 2>$null | Out-Null
+        } catch {}
+        Write-Host '[!] Reparo feito. Se ainda nao subir, REINICIE o PC e rode o comando de novo.' -ForegroundColor Yellow
+    }
     try {
         $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
         $virt = $cpu.VirtualizationFirmwareEnabled
