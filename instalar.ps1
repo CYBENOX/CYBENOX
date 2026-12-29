@@ -115,6 +115,20 @@ try {
         Write-Host '[+] Docker Desktop instalado.' -ForegroundColor Green
     }
 
+    # Garante o backend WSL2 ligado nas configuracoes do Docker Desktop
+    try {
+        $dockerCfgDir = Join-Path $env:APPDATA 'Docker'
+        $dockerCfg = Join-Path $dockerCfgDir 'settings-store.json'
+        if (-not (Test-Path $dockerCfgDir)) { New-Item -ItemType Directory -Path $dockerCfgDir -Force | Out-Null }
+        $cfg = @{}
+        if (Test-Path $dockerCfg) {
+            try { (Get-Content $dockerCfg -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $cfg[$_.Name] = $_.Value } } catch {}
+        }
+        $cfg['wslEngineEnabled'] = $true
+        $cfg['integratedWslDistros'] = @()
+        ($cfg | ConvertTo-Json) | Set-Content $dockerCfg -Encoding ASCII
+    } catch {}
+
     if (-not (Test-DockerPronto)) {
         Write-Host '[*] Abrindo o Docker Desktop e esperando ele subir...' -ForegroundColor Cyan
         $dockerDesktop = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
@@ -222,8 +236,16 @@ try {
         Write-Host '[+] Senhas internas geradas automaticamente (ficam so no .env deste PC).' -ForegroundColor Green
     }
 
+    foreach ($porta in 8787, 8788) {
+        $ocupada = Get-NetTCPConnection -LocalPort $porta -State Listen -ErrorAction SilentlyContinue
+        if ($ocupada) { Write-Host "[!] Porta $porta ja esta em uso; se a ferramenta nao abrir, feche o programa que usa ela." -ForegroundColor Yellow }
+    }
     Write-Host '[*] Compilando e subindo. Na primeira vez demora bastante, nao feche a janela...' -ForegroundColor Cyan
     docker compose build artex artex-runner
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host '[*] Build falhou, tentando de novo (cache ajuda na segunda)...' -ForegroundColor Yellow
+        docker compose build artex artex-runner
+    }
     if ($LASTEXITCODE -ne 0) { throw "docker compose build falhou (codigo $LASTEXITCODE). Veja o log em $Log" }
     docker compose --profile build-only build artex-worker artex-egress-proxy
     if ($LASTEXITCODE -ne 0) { throw "build das imagens auxiliares falhou (codigo $LASTEXITCODE)." }
