@@ -115,6 +115,32 @@ try {
         Write-Host '[+] Docker Desktop instalado.' -ForegroundColor Green
     }
 
+
+    # Diagnostico WSL: recurso ligado mas status incompativel geralmente e
+    # VirtualMachinePlatform desligada, kernel velho ou virtualizacao da BIOS.
+    try {
+        $statusWsl = (wsl.exe --status 2>&1 | Out-String)
+        Write-Host "[*] wsl --status:" -ForegroundColor DarkGray
+        Write-Host $statusWsl -ForegroundColor DarkGray
+    } catch {}
+    try {
+        dism.exe /online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart | Out-Null
+        dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart | Out-Null
+        bcdedit.exe /set hypervisorlaunchtype auto | Out-Null
+        wsl.exe --update 2>$null | Out-Null
+    } catch {}
+    try {
+        $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+        $virt = $cpu.VirtualizationFirmwareEnabled
+        $hyper = (Get-CimInstance Win32_ComputerSystem).HypervisorPresent
+        Write-Host "[*] Virtualizacao na BIOS: $virt | Hypervisor ativo: $hyper" -ForegroundColor DarkGray
+        if (-not $virt -and -not $hyper) {
+            Write-Host '[!] A virtualizacao esta DESLIGADA na BIOS desse PC.' -ForegroundColor Red
+            Write-Host '    Sem ela o WSL2 e o Docker nao funcionam. Reinicie, entre na BIOS/UEFI' -ForegroundColor Red
+            Write-Host '    e ative Intel VT-x / AMD-V (SVM Mode). Depois rode o comando de novo.' -ForegroundColor Red
+        }
+    } catch {}
+
     # Garante o backend WSL2 ligado nas configuracoes do Docker Desktop
     try {
         $dockerCfgDir = Join-Path $env:APPDATA 'Docker'
