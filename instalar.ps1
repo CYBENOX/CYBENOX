@@ -1,11 +1,16 @@
 # CYBENOX - instalacao no Windows em um comando (PowerShell).
-# Baixa o pacote, extrai na pasta do usuario e roda o instalador local.
-# Pre-requisito: Docker Desktop instalado e aberto (backend WSL2).
+# Agora ele resolve sozinho o erro mais comum: WSL2 ausente (o Docker Desktop
+# abre com "There was a problem with WSL / wsl.exe not found").
+# Fluxo: 1) pede administrador se precisar; 2) instala/ativa o WSL2 se faltar
+# (pode pedir um reinicio, depois e so rodar o comando de novo);
+# 3) instala o Docker Desktop se faltar e espera ele subir;
+# 4) baixa o pacote do CYBENOX, extrai e roda o instalador local.
 # A janela NAO fecha sozinha: no fim ela espera voce apertar Enter.
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $PacoteUrl = 'https://muse.ai/files/1400080953196054/1880207993222195/4at4yhyu5sb1gkuwh0p2tpgq/CYBERNOX.zip'
+$InstalarUrl = 'https://raw.githubusercontent.com/CYBENOX/CYBENOX/main/instalar.ps1'
 $Pasta = Join-Path $HOME 'CYBERNOX'
 $ArquivoZip = Join-Path $env:TEMP 'CYBERNOX.zip'
 $Log = Join-Path $HOME 'CYBENOX-instalacao.log'
@@ -16,27 +21,95 @@ function Pausar {
     [void](Read-Host)
 }
 
+function Test-Admin {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = New-Object Security.Principal.WindowsPrincipal($id)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Test-Wsl {
+    return (Test-Path (Join-Path $env:SystemRoot 'System32\wsl.exe'))
+}
+
+function Test-DockerPronto {
+    if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { return $false }
+    try {
+        docker info *> $null
+        return ($LASTEXITCODE -eq 0)
+    } catch { return $false }
+}
+
 try {
     Start-Transcript -Path $Log -Force | Out-Null
     Write-Host '[*] CYBENOX - instalacao no Windows' -ForegroundColor Cyan
 
+    # --- 1) Administrador (necessario para instalar WSL2/Docker) ---
+    if (-not (Test-Admin)) {
+        Write-Host '[*] Preciso de permissao de administrador para preparar o WSL2/Docker.' -ForegroundColor Yellow
+        Write-Host '    Vai abrir uma janela nova pedindo confirmacao (UAC). Clique em Sim.' -ForegroundColor Yellow
+        $cmd = "irm $InstalarUrl | iex"
+        Start-Process powershell.exe -Verb RunAs -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmd)
+        Pausar
+        return
+    }
+
+    # --- 2) WSL2 (era o erro da foto: wsl.exe nao encontrado) ---
+    if (-not (Test-Wsl)) {
+        Write-Host '[*] WSL2 nao encontrado. Instalando e ativando os recursos do Windows...' -ForegroundColor Cyan
+        dism.exe /online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart | Out-Null
+        dism.exe /online /enable-feature /featurename:VirtualMachinePlatform /all /norestart | Out-Null
+        try { wsl.exe --install --no-distribution } catch {}
+        try { wsl.exe --set-default-version 2 } catch {}
+        if (-not (Test-Wsl)) {
+            Write-Host '[!] O WSL2 foi preparado, mas o Windows precisa REINICIAR para concluir.' -ForegroundColor Yellow
+            Write-Host '    Reinicie o PC e rode o mesmo comando de instalacao de novo.' -ForegroundColor Yellow
+            Write-Host '    Depois do reinicio ele continua sozinho daqui.' -ForegroundColor Yellow
+            Pausar
+            return
+        }
+        Write-Host '[+] WSL2 instalado.' -ForegroundColor Green
+    } else {
+        try { wsl.exe --update } catch {}
+        try { wsl.exe --set-default-version 2 } catch {}
+        Write-Host '[+] WSL2 presente.' -ForegroundColor Green
+    }
+
+    # --- 3) Docker Desktop ---
     if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
-        Write-Host '[x] Docker Desktop nao encontrado.' -ForegroundColor Red
-        Write-Host '    Instale com: winget install -e --id Docker.DockerDesktop'
-        Write-Host '    Depois abra o Docker Desktop, espere ele iniciar e rode o comando de novo.'
-        Pausar
-        return
+        Write-Host '[*] Docker Desktop nao encontrado. Instalando...' -ForegroundColor Cyan
+        if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget install -e --id Docker.DockerDesktop --accept-package-agreements --accept-source-agreements
+            $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+        }
+        if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+            Write-Host '[x] Nao consegui instalar o Docker Desktop automaticamente.' -ForegroundColor Red
+            Write-Host '    Instale pelo site oficial (docker.com), abra ele uma vez e rode o comando de novo.' -ForegroundColor Red
+            Pausar
+            return
+        }
+        Write-Host '[+] Docker Desktop instalado.' -ForegroundColor Green
     }
 
-    $dockerOk = $false
-    try { docker info *> $null; if ($LASTEXITCODE -eq 0) { $dockerOk = $true } } catch {}
-    if (-not $dockerOk) {
-        Write-Host '[x] O Docker esta instalado, mas nao esta aberto.' -ForegroundColor Red
-        Write-Host '    Abra o Docker Desktop, espere ele terminar de iniciar e rode o comando de novo.'
-        Pausar
-        return
+    if (-not (Test-DockerPronto)) {
+        Write-Host '[*] Abrindo o Docker Desktop e esperando ele subir...' -ForegroundColor Cyan
+        $dockerDesktop = Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'
+        if (Test-Path $dockerDesktop) { Start-Process $dockerDesktop }
+        $limite = (Get-Date).AddMinutes(4)
+        while ((Get-Date) -lt $limite -and -not (Test-DockerPronto)) {
+            Start-Sleep -Seconds 5
+            Write-Host '    ...aguardando o Docker' -ForegroundColor DarkGray
+        }
+        if (-not (Test-DockerPronto)) {
+            Write-Host '[x] O Docker nao subiu a tempo.' -ForegroundColor Red
+            Write-Host '    Se ele mostrar erro de WSL, reinicie o PC e rode o comando de novo.' -ForegroundColor Red
+            Write-Host '    Se pedir para aceitar os termos na primeira abertura, aceite e rode de novo.' -ForegroundColor Red
+            Pausar
+            return
+        }
     }
+    Write-Host '[+] Docker pronto.' -ForegroundColor Green
 
+    # --- 4) Baixar e instalar o CYBENOX ---
     Write-Host '[*] Baixando o CYBENOX...' -ForegroundColor Cyan
     Invoke-WebRequest -Uri $PacoteUrl -OutFile $ArquivoZip
 
