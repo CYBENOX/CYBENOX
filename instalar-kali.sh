@@ -15,6 +15,12 @@ apt-get install -y -qq curl unzip git postgresql golang nodejs npm ca-certificat
 ok "Dependencias prontas: $(go version), node $(node -v)"
 
 info "Subindo o PostgreSQL..."
+# Android/proot nao tem shmget: troca memoria compartilhada SysV por mmap.
+for conf in /etc/postgresql/*/main/postgresql.conf; do
+  [ -f "$conf" ] || continue
+  grep -q "^shared_memory_type" "$conf" || echo "shared_memory_type = mmap" >> "$conf"
+  grep -q "^dynamic_shared_memory_type" "$conf" || echo "dynamic_shared_memory_type = mmap" >> "$conf"
+done
 service postgresql start 2>/dev/null || pg_ctlcluster "$(ls /etc/postgresql | head -1)" main start 2>/dev/null || true
 sleep 2
 PASS_FILE="$DIR/.pgpass"
