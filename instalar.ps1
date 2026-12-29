@@ -28,7 +28,14 @@ function Test-Admin {
 }
 
 function Test-Wsl {
-    return (Test-Path (Join-Path $env:SystemRoot 'System32\wsl.exe'))
+    # Reconhece o WSL de qualquer jeito que ele esteja instalado:
+    # caminho classico, comando no PATH ou respondendo ao --status.
+    if (Test-Path (Join-Path $env:SystemRoot 'System32\wsl.exe')) { return $true }
+    if (Get-Command wsl.exe -ErrorAction SilentlyContinue) { return $true }
+    try {
+        wsl.exe --status *> $null
+        return ($LASTEXITCODE -eq 0)
+    } catch { return $false }
 }
 
 function Test-DockerPronto {
@@ -71,9 +78,18 @@ try {
         }
         Write-Host '[+] WSL2 instalado.' -ForegroundColor Green
     } else {
-        try { wsl.exe --update } catch {}
-        try { wsl.exe --set-default-version 2 } catch {}
-        Write-Host '[+] WSL2 presente.' -ForegroundColor Green
+        Write-Host '[+] WSL presente, nao vou reinstalar.' -ForegroundColor Green
+        try { wsl.exe --set-default-version 2 *> $null } catch {}
+        # Garante que a distro padrao (ex.: Ubuntu) esteja na versao 2, que o Docker exige
+        try {
+            $distros = wsl.exe --list --verbose 2>$null | Select-Object -Skip 1
+            foreach ($linha in $distros) {
+                if ($linha -match '^\s*\*?\s*(\S+)\s+\S+\s+1\s*$') {
+                    Write-Host "[*] Convertendo a distro $($Matches[1]) para WSL2..." -ForegroundColor Cyan
+                    wsl.exe --set-version $Matches[1] 2
+                }
+            }
+        } catch {}
     }
 
     # --- 3) Docker Desktop ---
