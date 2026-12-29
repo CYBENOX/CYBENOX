@@ -9,7 +9,7 @@
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$PacoteUrl = 'https://muse.ai/files/1400080953196054/1880207993222195/4at4yhyu5sb1gkuwh0p2tpgq/CYBERNOX.zip'
+$PacoteUrl = 'https://codeload.github.com/BaaRai/ARTEX/zip/refs/heads/main'  # ARTEX original (continuacao da comunidade, AGPL-3.0)
 $InstalarUrl = 'https://raw.githubusercontent.com/CYBENOX/CYBENOX/main/instalar.ps1'
 $Pasta = Join-Path $HOME 'CYBERNOX'
 $ArquivoZip = Join-Path $env:TEMP 'CYBERNOX.zip'
@@ -118,8 +118,8 @@ try {
     }
     Write-Host '[+] Docker pronto.' -ForegroundColor Green
 
-    # --- 4) Baixar e instalar o CYBENOX ---
-    Write-Host '[*] Baixando o CYBENOX...' -ForegroundColor Cyan
+    # --- 4) Baixar o ARTEX original e subir como CYBENOX ---
+    Write-Host '[*] Baixando a ferramenta completa (ARTEX original)...' -ForegroundColor Cyan
     $baixou = $false
     for ($tentativa = 1; $tentativa -le 3 -and -not $baixou; $tentativa++) {
         try {
@@ -130,36 +130,62 @@ try {
             Start-Sleep -Seconds 3
         }
     }
-    if (-not $baixou) { throw 'Nao consegui baixar o pacote do CYBENOX. Confira a internet e rode de novo.' }
+    if (-not $baixou) { throw 'Nao consegui baixar a ferramenta. Confira a internet e rode de novo.' }
 
-    Write-Host "[*] Extraindo em $Pasta ..." -ForegroundColor Cyan
-    Expand-Archive -Path $ArquivoZip -DestinationPath $HOME -Force
+    $Extraido = Join-Path $env:TEMP 'ARTEX-main'
+    if (Test-Path $Extraido) { Remove-Item $Extraido -Recurse -Force }
+    Expand-Archive -Path $ArquivoZip -DestinationPath $env:TEMP -Force
+    if (-not (Test-Path (Join-Path $Extraido 'docker-compose.yml'))) {
+        throw 'Pacote baixado sem docker-compose.yml. Rode de novo.'
+    }
+    # Preserva .env/dados de uma instalacao anterior, se houver
+    $envAntigo = Join-Path $Pasta '.env'
+    $envBackup = $null
+    if (Test-Path $envAntigo) { $envBackup = Get-Content $envAntigo -Raw }
+    if (Test-Path $Pasta) { Remove-Item $Pasta -Recurse -Force }
+    Move-Item $Extraido $Pasta
+    Set-Location $Pasta
 
-    if (-not (Test-Path (Join-Path $Pasta 'install.ps1'))) {
-        Write-Host '[x] Instalador nao encontrado depois de extrair.' -ForegroundColor Red
-        Pausar
-        return
+    if ($envBackup) {
+        Set-Content -Path '.env' -Value $envBackup -Encoding ASCII
+    } elseif (-not (Test-Path '.env')) {
+        Copy-Item '.env.example' '.env'
+        function Novo-Segredo {
+            $b = New-Object byte[] 32
+            [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+            return (-join ($b | ForEach-Object { $_.ToString('x2') }))
+        }
+        $envTexto = Get-Content '.env' -Raw
+        $envTexto = $envTexto -replace '(?m)^POSTGRES_PASSWORD=.*$', ("POSTGRES_PASSWORD=" + (Novo-Segredo))
+        $envTexto = $envTexto -replace '(?m)^ARTEX_RUNNER_TOKEN=.*$', ("ARTEX_RUNNER_TOKEN=" + (Novo-Segredo))
+        Set-Content -Path '.env' -Value $envTexto -Encoding ASCII
+        Write-Host '[+] Senhas internas geradas automaticamente (ficam so no .env deste PC).' -ForegroundColor Green
     }
 
-    Set-Location $Pasta
-    Write-Host '[*] Instalando e subindo. Na primeira vez demora, porque compila as imagens...' -ForegroundColor Cyan
-    Write-Host '[*] Nao feche esta janela enquanto instala.' -ForegroundColor Yellow
+    Write-Host '[*] Compilando e subindo. Na primeira vez demora bastante, nao feche a janela...' -ForegroundColor Cyan
+    docker compose build artex artex-runner
+    if ($LASTEXITCODE -ne 0) { throw "docker compose build falhou (codigo $LASTEXITCODE). Veja o log em $Log" }
+    docker compose --profile build-only build artex-worker artex-egress-proxy
+    if ($LASTEXITCODE -ne 0) { throw "build das imagens auxiliares falhou (codigo $LASTEXITCODE)." }
+    docker compose up -d
+    if ($LASTEXITCODE -ne 0) { throw "docker compose up falhou (codigo $LASTEXITCODE)." }
 
-    # Roda em processo filho: se o instalador interno sair com erro, esta janela continua aberta.
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Pasta 'install.ps1') -Sim
-    $codigo = $LASTEXITCODE
-
-    if ($codigo -ne 0) {
-        Write-Host "[x] A instalacao parou com erro (codigo $codigo)." -ForegroundColor Red
-        Write-Host "    O registro ficou em: $Log"
-        Write-Host '    Tira um print desta tela e manda, que a gente resolve.'
-        Pausar
-        return
+    Write-Host '[*] Esperando o console responder em http://localhost:8787 ...' -ForegroundColor Cyan
+    $limite = (Get-Date).AddMinutes(5)
+    $noAr = $false
+    while ((Get-Date) -lt $limite -and -not $noAr) {
+        try {
+            $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8787/api/health' -UseBasicParsing -TimeoutSec 5
+            $noAr = ($r.StatusCode -eq 200)
+        } catch { Start-Sleep -Seconds 5 }
     }
 
     Write-Host '[+] Pronto. Abra http://localhost:8787 no navegador.' -ForegroundColor Green
-    Write-Host '    Primeiro acesso: tela /setup, com o token do log. Defina sua senha la.'
-    Write-Host '    Para ver o token: docker compose logs cybenox | Select-String "Setup token"'
+    Write-Host '    Primeiro acesso: tela /setup. Token de instalacao abaixo (se ja configurou antes, ignore):'
+    try { docker compose logs artex | Select-String 'Setup token' | Select-Object -Last 1 } catch {}
+    Write-Host '    Na tela /setup voce define a senha do console. Guarde bem.'
+    Write-Host '    Use somente em alvos que voce tem autorizacao para testar.'
+    Start-Process 'http://localhost:8787'
     Pausar
 }
 catch {
