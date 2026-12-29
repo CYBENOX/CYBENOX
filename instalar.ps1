@@ -62,8 +62,10 @@ try {
         try { wsl.exe --set-default-version 2 } catch {}
         if (-not (Test-Wsl)) {
             Write-Host '[!] O WSL2 foi preparado, mas o Windows precisa REINICIAR para concluir.' -ForegroundColor Yellow
-            Write-Host '    Reinicie o PC e rode o mesmo comando de instalacao de novo.' -ForegroundColor Yellow
-            Write-Host '    Depois do reinicio ele continua sozinho daqui.' -ForegroundColor Yellow
+            Write-Host '    Depois do reinicio, rode o mesmo comando de instalacao de novo:' -ForegroundColor Yellow
+            Write-Host "    irm $InstalarUrl | iex" -ForegroundColor Cyan
+            $resp = Read-Host 'Reiniciar agora? (S/N)'
+            if ($resp -match '^[sS]') { Restart-Computer -Force }
             Pausar
             return
         }
@@ -82,8 +84,15 @@ try {
             $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
         }
         if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+            Write-Host '[*] winget nao resolveu, baixando o instalador oficial do Docker...' -ForegroundColor Cyan
+            $dockerExe = Join-Path $env:TEMP 'DockerDesktopInstaller.exe'
+            Invoke-WebRequest -Uri 'https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe' -OutFile $dockerExe -UseBasicParsing
+            Start-Process $dockerExe -ArgumentList @('install', '--quiet', '--accept-license', '--backend=wsl-2') -Wait
+            $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+        }
+        if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
             Write-Host '[x] Nao consegui instalar o Docker Desktop automaticamente.' -ForegroundColor Red
-            Write-Host '    Instale pelo site oficial (docker.com), abra ele uma vez e rode o comando de novo.' -ForegroundColor Red
+            Write-Host '    Reinicie o PC e rode o comando de novo; ele continua daqui.' -ForegroundColor Red
             Pausar
             return
         }
@@ -111,7 +120,17 @@ try {
 
     # --- 4) Baixar e instalar o CYBENOX ---
     Write-Host '[*] Baixando o CYBENOX...' -ForegroundColor Cyan
-    Invoke-WebRequest -Uri $PacoteUrl -OutFile $ArquivoZip
+    $baixou = $false
+    for ($tentativa = 1; $tentativa -le 3 -and -not $baixou; $tentativa++) {
+        try {
+            Invoke-WebRequest -Uri $PacoteUrl -OutFile $ArquivoZip -UseBasicParsing
+            $baixou = (Test-Path $ArquivoZip) -and ((Get-Item $ArquivoZip).Length -gt 0)
+        } catch {
+            Write-Host "    download falhou (tentativa $tentativa de 3), tentando de novo..." -ForegroundColor Yellow
+            Start-Sleep -Seconds 3
+        }
+    }
+    if (-not $baixou) { throw 'Nao consegui baixar o pacote do CYBENOX. Confira a internet e rode de novo.' }
 
     Write-Host "[*] Extraindo em $Pasta ..." -ForegroundColor Cyan
     Expand-Archive -Path $ArquivoZip -DestinationPath $HOME -Force
@@ -139,7 +158,7 @@ try {
     }
 
     Write-Host '[+] Pronto. Abra http://localhost:8787 no navegador.' -ForegroundColor Green
-    Write-Host '    Primeiro acesso: tela /setup, com o token do log e a senha Cybernox@2026!'
+    Write-Host '    Primeiro acesso: tela /setup, com o token do log. Defina sua senha la.'
     Write-Host '    Para ver o token: docker compose logs cybenox | Select-String "Setup token"'
     Pausar
 }
