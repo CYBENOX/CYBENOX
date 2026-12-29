@@ -16,10 +16,11 @@ ok "Dependencias prontas: $(go version), node $(node -v)"
 
 info "Subindo o PostgreSQL..."
 # Android/proot nao tem shmget: troca memoria compartilhada SysV por mmap.
-for conf in /etc/postgresql/*/main/postgresql.conf; do
-  [ -f "$conf" ] || continue
-  grep -q "^shared_memory_type" "$conf" || echo "shared_memory_type = mmap" >> "$conf"
-  grep -q "^dynamic_shared_memory_type" "$conf" || echo "dynamic_shared_memory_type = mmap" >> "$conf"
+for d in /etc/postgresql/*/main; do
+  [ -d "$d" ] || continue
+  mkdir -p "$d/conf.d"
+  printf 'shared_memory_type = mmap\ndynamic_shared_memory_type = mmap\n' > "$d/conf.d/zz-cybernox.conf"
+  sed -i "s/^#*shared_memory_type.*/shared_memory_type = mmap/; s/^#*dynamic_shared_memory_type.*/dynamic_shared_memory_type = mmap/" "$d/postgresql.conf"
 done
 service postgresql start 2>/dev/null || pg_ctlcluster "$(ls /etc/postgresql | head -1)" main start 2>/dev/null || true
 sleep 2
