@@ -19,9 +19,10 @@ info "Subindo o PostgreSQL..."
 for d in /etc/postgresql/*/main; do
   [ -d "$d" ] || continue
   mkdir -p "$d/conf.d"
-  printf '%s\n' 'shared_memory_type = mmap' 'dynamic_shared_memory_type = mmap' > "$d/conf.d/zz-cybernox.conf"
-  sed -i "s/^#*shared_memory_type.*/shared_memory_type = mmap/; s/^#*dynamic_shared_memory_type.*/dynamic_shared_memory_type = mmap/" "$d/postgresql.conf"
+  printf '%s\n' 'shared_memory_type = mmap' 'dynamic_shared_memory_type = posix' > "$d/conf.d/zz-cybernox.conf"
+  sed -i "s/^#*shared_memory_type.*/shared_memory_type = mmap/; s/^#*dynamic_shared_memory_type.*/dynamic_shared_memory_type = posix/" "$d/postgresql.conf"
 done
+mkdir -p /dev/shm && mount -t tmpfs -o size=512M tmpfs /dev/shm 2>/dev/null || true
 service postgresql start 2>/dev/null || pg_ctlcluster "$(ls /etc/postgresql | head -1)" main start 2>/dev/null || true
 sleep 2
 PASS_FILE="$DIR/.pgpass"
