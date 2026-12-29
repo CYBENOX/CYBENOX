@@ -146,6 +146,36 @@ try {
     Move-Item $Extraido $Pasta
     Set-Location $Pasta
 
+    # --- Marca CYBERNOX (logo + nome na interface) ---
+    Write-Host '[*] Aplicando a marca CYBERNOX...' -ForegroundColor Cyan
+    try {
+        Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/CYBENOX/CYBENOX/main/logo.png' -OutFile 'web\public\logo.png' -UseBasicParsing
+        Copy-Item 'web\public\logo.png' 'web\public\logo.webp' -Force
+        Copy-Item 'web\public\logo.png' 'web\src\app\icon.png' -Force
+    } catch { Write-Host '    logo nao baixou, seguindo sem ele' -ForegroundColor Yellow }
+    Get-ChildItem -Path 'web\src' -Recurse -Include *.tsx,*.ts,*.json,*.css | ForEach-Object {
+        $texto = Get-Content $_.FullName -Raw -Encoding UTF8
+        if ($texto -match 'ARTEX') {
+            $linhas = $texto -split "`n" | ForEach-Object {
+                if ($_ -match 'api\.login|BaaRai/ARTEX|AGPL|LICENSE') { $_ }
+                else { $_ -replace '\bARTEX\b', 'CYBERNOX' }
+            }
+            Set-Content $_.FullName -Value ($linhas -join "`n") -Encoding UTF8 -NoNewline
+        }
+    }
+    $login = 'web\src\app\(auth)\login\page.tsx'
+    $setup = 'web\src\app\(auth)\setup\page.tsx'
+    $side  = 'web\src\app\(main)\_components\sidebar\app-sidebar.tsx'
+    foreach ($arq in @($login, $setup)) {
+        if (Test-Path $arq) {
+            (Get-Content $arq -Raw) -replace 'width=\{160\} height=\{160\} className="relative brightness-0 invert"', 'width={340} height={44} className="relative"' | Set-Content $arq -NoNewline
+        }
+    }
+    if (Test-Path $side) {
+        (Get-Content $side -Raw) -replace 'width=\{40\} height=\{40\}', 'width={150} height={20}' | Set-Content $side -NoNewline
+    }
+    Write-Host '[+] Marca CYBERNOX aplicada.' -ForegroundColor Green
+
     if ($envBackup) {
         Set-Content -Path '.env' -Value $envBackup -Encoding ASCII
     } elseif (-not (Test-Path '.env')) {
