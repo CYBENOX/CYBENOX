@@ -125,9 +125,23 @@ try {
             Write-Host '    ...aguardando o Docker' -ForegroundColor DarkGray
         }
         if (-not (Test-DockerPronto)) {
-            Write-Host '[x] O Docker nao subiu a tempo.' -ForegroundColor Red
-            Write-Host '    Se ele mostrar erro de WSL, reinicie o PC e rode o comando de novo.' -ForegroundColor Red
-            Write-Host '    Se pedir para aceitar os termos na primeira abertura, aceite e rode de novo.' -ForegroundColor Red
+            # Docker nao conectou no WSL: reinicia a ponte WSL <-> Docker e tenta de novo
+            Write-Host '[*] Docker nao conectou no WSL. Reiniciando a conexao...' -ForegroundColor Yellow
+            try { Get-Process 'Docker Desktop' -ErrorAction SilentlyContinue | Stop-Process -Force } catch {}
+            try { wsl.exe --shutdown } catch {}
+            Start-Sleep -Seconds 5
+            if (Test-Path $dockerDesktop) { Start-Process $dockerDesktop }
+            $limite = (Get-Date).AddMinutes(4)
+            while ((Get-Date) -lt $limite -and -not (Test-DockerPronto)) {
+                Start-Sleep -Seconds 5
+                Write-Host '    ...aguardando o Docker reconectar no WSL' -ForegroundColor DarkGray
+            }
+        }
+        if (-not (Test-DockerPronto)) {
+            Write-Host '[x] O Docker nao conseguiu conectar no WSL.' -ForegroundColor Red
+            Write-Host '    Abra o Docker Desktop > Settings > General e marque "Use the WSL 2 based engine".' -ForegroundColor Red
+            Write-Host '    Em Settings > Resources > WSL Integration, ative a sua distro (Ubuntu).' -ForegroundColor Red
+            Write-Host '    Depois rode o mesmo comando de novo. Se pedir aceitar os termos, aceite.' -ForegroundColor Red
             Pausar
             return
         }
